@@ -42,6 +42,10 @@ app.use((err, _req, res, next) => {
   }
   // Badly formed ids or impossible dates in a request, reported by PostgreSQL.
   if (['22P02', '22003', '22007', '22008'].includes(err.code)) return res.status(400).json({ error: 'That request has a value we cannot read.' });
+  if (['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENETUNREACH'].includes(err.code) || /connection timeout|Connection terminated/i.test(err.message)) {
+    console.error('Database connection failed:', err.message);
+    return res.status(503).json({ error: 'The studio database cannot be reached right now. Please try again in a minute.' });
+  }
   const status = err.status || 500;
   if (status >= 500) console.error(err);
   res.status(status).json({ error: status >= 500 ? 'Something went wrong on our side. Please try again.' : err.message });
