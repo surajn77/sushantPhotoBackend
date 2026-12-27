@@ -17,7 +17,8 @@ Never commit `.env`.
 ## Storage
 
 Text data is in PostgreSQL. Photos are in `data/`, which is not in Git: back it up, and use hosting with
-permanent file storage. Client originals are sent only after the studio unlocks a gallery.
+permanent file storage. On Hostinger, a relative `DATA_DIR` is placed in `/home/USER/photo-data`, because each deploy gets a new folder.
+Client originals are sent only after the studio unlocks a gallery.
 
 ## Going live
 

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
@@ -76,6 +77,9 @@ galleryRoutes.get('/:token/download', async (req, res, next) => {
   mustBeUnlocked(g);
   const photos = await many('SELECT * FROM gallery_photos WHERE gallery_id = $1 ORDER BY id', [g.id]);
   if (!photos.length) throw notFound('Photo');
+  if (photos.some((p) => !fs.existsSync(path.join(dirs.originals, p.file)))) {
+    throw new HttpError(404, 'Some photos are missing on the server. Please tell the studio.');
+  }
   res.attachment(`${g.title.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'photos'}.zip`);
   const zip = new ZipArchive({ store: true }); // photos are already compressed
   zip.on('error', next);

@@ -130,6 +130,36 @@ test('files that are not photos are refused', async () => {
   assert.equal(fs.readdirSync(path.join(dataDir, 'tmp')).length, 0);
 });
 
+test('missing files give a clear error without server paths', async () => {
+  const g = (await call('GET', '/api/gallery/demo-paid')).body;
+  const names = fs.readdirSync(path.join(dataDir, 'clean'));
+  fs.renameSync(path.join(dataDir, 'clean'), path.join(dataDir, 'clean-away'));
+  fs.renameSync(path.join(dataDir, 'originals'), path.join(dataDir, 'originals-away'));
+  try {
+    assert.ok(names.length);
+    for (const url of [`photos/${g.photos[0].id}`, `photos/${g.photos[0].id}/download`, 'download']) {
+      const res = await call('GET', `/api/gallery/demo-paid/${url}`);
+      assert.equal(res.status, 404, url);
+      assert.ok(!/[\\/]|ENOENT/.test(res.body.error), res.body.error);
+    }
+  } finally {
+    fs.renameSync(path.join(dataDir, 'clean-away'), path.join(dataDir, 'clean'));
+    fs.renameSync(path.join(dataDir, 'originals-away'), path.join(dataDir, 'originals'));
+  }
+});
+
+test('uploads survive a new deploy on Hostinger', async () => {
+  const { resolveDataDir } = await import('../src/lib/dataDir.js');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'home-'));
+  const build = (id) => path.join(home, 'domains', 'api.test', 'hbuilds', 'versions', id, 'app');
+  const first = resolveDataDir(build('1'), '../photo-data');
+  assert.equal(first, path.join(home, 'photo-data'));
+  assert.equal(resolveDataDir(build('2'), '../photo-data'), first);
+  assert.equal(resolveDataDir(build('2')), first);
+  assert.equal(resolveDataDir(path.join(home, 'project'), './data'), path.join(home, 'project', 'data'));
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
 test('only the configured site may call the API with cookies', async () => {
   assert.equal((await call('GET', '/api/site', null, { origin: 'http://site.test' })).headers.get('access-control-allow-origin'), 'http://site.test');
   assert.equal((await call('GET', '/api/site', null, { origin: 'http://evil.test' })).headers.get('access-control-allow-origin'), null);

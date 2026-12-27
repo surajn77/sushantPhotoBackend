@@ -46,6 +46,11 @@ app.use((err, _req, res, next) => {
     console.error('Database connection failed:', err.message);
     return res.status(503).json({ error: 'The studio database cannot be reached right now. Please try again in a minute.' });
   }
+  // A photo listed in the database whose file is missing. The original message contains server paths.
+  if (err.code === 'ENOENT' || /Input file is missing/.test(err.message)) {
+    console.error('Photo file missing:', err.message);
+    return res.status(404).json({ error: 'This photo is missing on the server. Please tell the studio.' });
+  }
   const status = err.status || 500;
   if (status >= 500) console.error(err);
   res.status(status).json({ error: status >= 500 ? 'Something went wrong on our side. Please try again.' : err.message });

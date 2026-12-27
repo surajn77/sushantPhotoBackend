@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { resolveDataDir } from './lib/dataDir.js';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const envFile = path.join(ROOT, '.env');
@@ -31,7 +32,7 @@ export const config = {
   frontendUrls: (env.FRONTEND_URL || 'http://localhost:5173').split(',').map((s) => s.trim().replace(/\/$/, '')),
   adminUser: env.ADMIN_USER || 'admin',
   adminPassword: env.ADMIN_PASSWORD,
-  dataDir: path.resolve(ROOT, env.DATA_DIR || './data'),
+  dataDir: resolveDataDir(ROOT, env.DATA_DIR || undefined),
   frontendDist: env.FRONTEND_DIST ? path.resolve(ROOT, env.FRONTEND_DIST) : null,
   trustProxy: Number(env.TRUST_PROXY || 0),
 };

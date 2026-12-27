@@ -16,7 +16,7 @@ async function start() {
   await seedIfEmpty();
   app.listen(config.port, (err) => {
     if (err) throw err;
-    console.log(`API running on port ${config.port}`);
+    console.log(`API running on port ${config.port}. Photos are in ${config.dataDir}`);
   });
 }
 
