@@ -66,18 +66,17 @@ export async function proofFor(file, client) {
 }
 
 /** Website photo: one resized public copy. */
-export async function savePublicPhoto(source) {
+export async function savePublicPhoto(source, file = `${crypto.randomUUID()}.jpg`) {
   await inspect(source);
-  const file = `${crypto.randomUUID()}.jpg`;
   const info = await sharp(source).rotate().resize(1800, 1800, { fit: 'inside', withoutEnlargement: true })
     .jpeg({ quality: 82, mozjpeg: true }).toFile(path.join(dirs.public, file));
   return { file, width: info.width, height: info.height };
 }
 
 /** Client photo: untouched original plus a clean and a watermarked preview. */
-export async function saveClientPhoto(source, client) {
+export async function saveClientPhoto(source, client, name) {
   const ext = await inspect(source);
-  const file = `${crypto.randomUUID()}.${ext}`;
+  const file = name || `${crypto.randomUUID()}.${ext}`;
   const preview = `${file}.jpg`;
   const { data, info } = await sharp(source).rotate()
     .resize(1400, 1400, { fit: 'inside', withoutEnlargement: true })

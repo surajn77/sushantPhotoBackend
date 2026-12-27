@@ -12,7 +12,7 @@ Object.assign(process.env, {
   ADMIN_USER: 'admin', ADMIN_PASSWORD: 'test-password', TRUST_PROXY: '0',
 });
 const { initDatabase, pool } = await import('../src/db.js');
-const { seedIfEmpty } = await import('../src/seed.js');
+const { restoreDemoPhotos, seedIfEmpty } = await import('../src/seed.js');
 const { app } = await import('../src/app.js');
 
 let server, base, cookie;
@@ -146,6 +146,22 @@ test('missing files give a clear error without server paths', async () => {
     fs.renameSync(path.join(dataDir, 'clean-away'), path.join(dataDir, 'clean'));
     fs.renameSync(path.join(dataDir, 'originals-away'), path.join(dataDir, 'originals'));
   }
+});
+
+test('missing demo photos are restored under the same names, and nothing else changes', async () => {
+  const dirsToCheck = ['public', 'originals', 'clean'];
+  const list = () => dirsToCheck.map((d) => fs.readdirSync(path.join(dataDir, d)).sort());
+  const before = list();
+  assert.equal(await restoreDemoPhotos(), 0, 'nothing to do when complete');
+  for (const d of dirsToCheck) for (const f of fs.readdirSync(path.join(dataDir, d))) fs.rmSync(path.join(dataDir, d, f));
+  const g = (await admin('POST', '/galleries', { title: 'Real', client_name: 'Real client' })).body;
+  await pool.query("INSERT INTO gallery_photos (gallery_id, file, original_name, width, height) VALUES ($1, 'real.jpg', 'demo-1.jpg', 10, 10)", [g.id]);
+  assert.equal(await restoreDemoPhotos(), 33);
+  assert.deepEqual(list(), before);
+  await admin('DELETE', `/galleries/${g.id}`);
+  const site = (await call('GET', '/api/site')).body;
+  assert.equal((await call('GET', site.shoots[0].cover.url)).status, 200);
+  assert.equal((await call('GET', '/api/gallery/demo-paid/download')).status, 200);
 });
 
 test('uploads survive a new deploy on Hostinger', async () => {

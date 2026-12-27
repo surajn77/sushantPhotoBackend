@@ -1,6 +1,7 @@
+import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT } from './config.js';
-import { one, pool } from './db.js';
+import { ROOT, dirs } from './config.js';
+import { many, one, pool } from './db.js';
 import { saveClientPhoto, savePublicPhoto } from './lib/images.js';
 
 const photo = (id) => path.join(ROOT, 'seed-photos', `${id}.jpg`);
@@ -79,4 +80,36 @@ export async function seedIfEmpty() {
   } finally {
     client.release();
   }
+}
+
+/**
+ * Recreates demo photos whose files are missing, for example when an existing database is used on a
+ * new server. File names stay the same. Photos added by the studio cannot be recreated and are left alone.
+ */
+export async function restoreDemoPhotos() {
+  const missing = (dir, file) => !fs.existsSync(path.join(dir, file));
+  let restored = 0;
+
+  const shootRows = await many(`SELECT s.slug, p.file, p.width, p.height FROM shoot_photos p
+    JOIN shoots s ON s.id = p.shoot_id WHERE s.is_demo ORDER BY p.id`);
+  for (const [slug, , , , , sources] of SHOOTS) {
+    const rows = shootRows.filter((r) => r.slug === slug);
+    if (rows.length !== sources.length) continue; // edited by the studio: the order is no longer certain
+    for (const [i, row] of rows.entries()) {
+      if (!missing(dirs.public, row.file)) continue;
+      await savePublicPhoto(photo(sources[i]), row.file);
+      restored += 1;
+    }
+  }
+
+  const galleryRows = await many(`SELECT g.client_name, p.file, p.original_name FROM gallery_photos p
+    JOIN galleries g ON g.id = p.gallery_id WHERE g.is_demo ORDER BY p.id`);
+  for (const row of galleryRows) {
+    const source = GALLERY_PHOTOS[Number(row.original_name.match(/^demo-(\d+)\.jpg$/)?.[1]) - 1];
+    if (!source || (!missing(dirs.originals, row.file) && !missing(dirs.clean, `${row.file}.jpg`))) continue;
+    await saveClientPhoto(photo(source), row.client_name, row.file);
+    restored += 1;
+  }
+  if (restored) console.log(`Restored ${restored} demo photos.`);
+  return restored;
 }

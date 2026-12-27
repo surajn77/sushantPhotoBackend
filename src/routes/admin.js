@@ -29,7 +29,7 @@ const TABLES = {
   galleries: { title: str(120, true), client_name: str(100, true), amount_due: int(99999999), paid: bool, download_enabled: bool },
 };
 const PHOTO_TABLES = {
-  shoots: { table: 'shoot_photos', key: 'shoot_id', save: savePublicPhoto, remove: removePublicPhoto },
+  shoots: { table: 'shoot_photos', key: 'shoot_id', save: (source) => savePublicPhoto(source), remove: removePublicPhoto },
   galleries: { table: 'gallery_photos', key: 'gallery_id', save: saveClientPhoto, remove: removeClientPhoto },
 };
 
