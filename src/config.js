@@ -27,7 +27,7 @@ if (!env.DATABASE_URL) throw new Error('Set DATABASE_URL in PHBackend/.env');
 export const config = {
   databaseUrl: env.DATABASE_URL,
   databaseCa: env.DATABASE_CA ? fs.readFileSync(path.resolve(ROOT, env.DATABASE_CA), 'utf8') : null,
-  port: Number(env.PORT || 5000),
+  port: /^\d+$/.test(env.PORT || '5000') ? Number(env.PORT || 5000) : env.PORT, // some hosts give a socket path
   frontendUrls: (env.FRONTEND_URL || 'http://localhost:5173').split(',').map((s) => s.trim().replace(/\/$/, '')),
   adminUser: env.ADMIN_USER || 'admin',
   adminPassword: env.ADMIN_PASSWORD,

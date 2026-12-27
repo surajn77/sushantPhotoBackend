@@ -4,17 +4,23 @@ import { initDatabase } from './db.js';
 import { seedIfEmpty } from './seed.js';
 
 const HELP = {
-  '28P01': 'PostgreSQL refused the password. Correct DATABASE_URL in PHBackend/.env.',
-  ECONNREFUSED: 'PostgreSQL is not running at the address in DATABASE_URL (PHBackend/.env).',
+  '28P01': 'PostgreSQL refused the password. Correct DATABASE_URL.',
+  ECONNREFUSED: 'PostgreSQL is not running at the address in DATABASE_URL.',
+  ENOTFOUND: 'The database address in DATABASE_URL cannot be found. For Supabase, use the Session pooler address.',
+  ENETUNREACH: 'This server cannot reach the database address. For Supabase, use the Session pooler address.',
 };
-try {
+
+// No top-level await here: some hosts load this file with require(), which does not allow it.
+async function start() {
   await initDatabase();
   await seedIfEmpty();
-} catch (err) {
+  app.listen(config.port, (err) => {
+    if (err) throw err;
+    console.log(`API running on port ${config.port}`);
+  });
+}
+
+start().catch((err) => {
   console.error(HELP[err.code] || err);
   process.exit(1);
-}
-app.listen(config.port, (err) => {
-  if (err) throw err;
-  console.log(`API running at http://localhost:${config.port}`);
 });
