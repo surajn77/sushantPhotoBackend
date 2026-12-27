@@ -8,11 +8,20 @@ shoots, packages, offers, enquiries and private client galleries that unlock aft
 You need Node.js 22.12 or newer and a PostgreSQL database.
 
 1. `npm install`
-2. Copy `.env.example` to `.env`. Set `DATABASE_URL` and a long `ADMIN_PASSWORD`.
+2. Copy `.env.example` to `.env`. Set `DATABASE_URL` and a long `ADMIN_PASSWORD` for the first login.
    For Supabase, also set `DATABASE_CA=./certs/supabase-ca.crt`.
 3. `npm start`. The API runs at http://localhost:5000. Tables and demo content are created on first start.
 
 Never commit `.env`.
+
+## Admin logins
+
+Logins are kept in the `users` table, with hashed passwords. `ADMIN_USER` and `ADMIN_PASSWORD` only create the
+first owner, when that table is empty. Changing them later does nothing.
+
+- **My login** in admin changes your mobile number, email and password. You can log in with any of the three names.
+- **Team** adds people. Staff can do everything except change studio details and logins.
+- Nobody can log in? Run `node scripts/set-password.js` in this folder.
 
 ## Storage
 

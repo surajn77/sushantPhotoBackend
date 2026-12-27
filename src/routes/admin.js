@@ -3,18 +3,21 @@ import path from 'node:path';
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { getSettings, many, one, pool, saveSettings } from '../db.js';
-import { login, logout, requireAdmin } from '../lib/auth.js';
+import { login, logout, requireAdmin, requireOwner } from '../lib/auth.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { upload, savePublicPhoto, saveClientPhoto, removePublicPhoto, removeClientPhoto, removeTmp } from '../lib/images.js';
+import { loginRoutes } from './logins.js';
 
 export const adminRoutes = Router();
 
-adminRoutes.post('/login', rateLimit({
+const limitWrongTries = rateLimit({
   windowMs: 15 * 60 * 1000, limit: 10, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false,
   message: { error: 'Too many wrong tries. Wait 15 minutes.' },
-}), login);
+});
+adminRoutes.post('/login', limitWrongTries, login);
 adminRoutes.post('/logout', logout);
 adminRoutes.use(requireAdmin);
+adminRoutes.use(loginRoutes(limitWrongTries));
 
 const str = (max, required) => ({ kind: 'str', max, required });
 const int = (max) => ({ kind: 'int', max });
@@ -153,7 +156,7 @@ adminRoutes.delete('/enquiries/:id', async (req, res) => {
 });
 
 adminRoutes.get('/settings', async (_req, res) => res.json(await getSettings()));
-adminRoutes.put('/settings', async (req, res) => {
+adminRoutes.put('/settings', requireOwner, async (req, res) => { // includes the UPI ID that receives payments
   const b = req.body || {};
   if (!String(b.studio_name ?? '').trim()) throw new HttpError(400, 'Please fill in the studio name.');
   if (b.upi_id && !/^[\w.-]+@[\w.-]+$/.test(String(b.upi_id).trim())) throw new HttpError(400, 'A UPI ID looks like name@bank.');

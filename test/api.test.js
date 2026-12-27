@@ -13,6 +13,7 @@ Object.assign(process.env, {
 });
 const { initDatabase, pool } = await import('../src/db.js');
 const { restoreDemoPhotos, seedIfEmpty } = await import('../src/seed.js');
+const { createFirstOwner } = await import('../src/lib/users.js');
 const { app } = await import('../src/app.js');
 
 let server, base, cookie;
@@ -25,18 +26,23 @@ const call = async (method, url, body, headers = {}) => {
   const json = res.headers.get('content-type')?.includes('json');
   return { status: res.status, headers: res.headers, body: json ? await res.json() : Buffer.from(await res.arrayBuffer()) };
 };
-const admin = (method, url, body) => call(method, `/api/admin${url}`, body, { cookie });
+const admin = (method, url, body, as = cookie) => call(method, `/api/admin${url}`, body, { cookie: as });
+const logIn = async (username, password) => {
+  const res = await call('POST', '/api/admin/login', { username, password });
+  return { ...res, cookie: res.headers.get('set-cookie')?.split(';')[0] };
+};
 
 before(async () => {
   await initDatabase();
   await initDatabase(); // safe to run on every start
+  await createFirstOwner();
+  await createFirstOwner();
   await seedIfEmpty();
   await seedIfEmpty();
   server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}`;
-  const res = await call('POST', '/api/admin/login', { username: 'admin', password: 'test-password' });
-  cookie = res.headers.get('set-cookie').split(';')[0];
+  cookie = (await logIn('admin', 'test-password')).cookie;
 });
 after(async () => {
   server.close();
@@ -57,6 +63,70 @@ test('home page data is complete and hides payment details', async () => {
 test('admin routes need a login', async () => {
   for (const url of ['/enquiries', '/galleries', '/settings']) assert.equal((await call('GET', `/api/admin${url}`)).status, 401);
   assert.equal((await call('POST', '/api/admin/login', { username: 'admin', password: 'wrong' })).status, 401);
+});
+
+test('the first login is created once, and only a hash of its password is stored', async () => {
+  const { rows } = await pool.query('SELECT * FROM users');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].role, 'owner');
+  assert.match(rows[0].password_hash, /^scrypt\$/);
+  assert.ok(!JSON.stringify(rows).includes('test-password'));
+  const me = (await admin('GET', '/me')).body;
+  assert.equal(me.username, 'admin');
+  assert.equal(me.temporary_password, true);
+  assert.ok(!('password_hash' in me));
+  // Supabase publishes the public schema, so a table without row level security would be readable by anyone.
+  const open = await pool.query("SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' AND NOT relrowsecurity");
+  assert.deepEqual(open.rows, []);
+});
+
+test('you can log in with your mobile number, email or username, and change your password', async () => {
+  assert.equal((await admin('PATCH', '/me', { phone: '12345' })).status, 400);
+  assert.equal((await admin('PATCH', '/me', { username: '' })).status, 400, 'one way to log in must remain');
+  const me = (await admin('PATCH', '/me', { name: 'Sushant', phone: '+91 98765 43210', email: 'Owner@Studio.test', role: 'staff' })).body;
+  assert.deepEqual([me.name, me.phone, me.email, me.role], ['Sushant', '9876543210', 'owner@studio.test', 'owner']);
+  const other = (await logIn('098765 43210', 'test-password')).cookie;
+  for (const name of ['98765-43210', ' OWNER@studio.test', 'Admin']) assert.equal((await logIn(name, 'test-password')).status, 200, name);
+  const unknown = await logIn('nobody@studio.test', 'test-password');
+  assert.deepEqual([unknown.status, unknown.body], [401, (await logIn('admin', 'wrong')).body], 'the reply does not show which logins exist');
+
+  assert.equal((await admin('POST', '/me/password', { current: 'wrong', password: 'my-own-password' })).status, 400);
+  assert.equal((await admin('POST', '/me/password', { current: 'test-password', password: 'short' })).status, 400);
+  assert.equal((await admin('POST', '/me/password', { current: 'test-password', password: 'my-own-password' })).status, 200);
+  assert.equal((await admin('GET', '/me')).body.temporary_password, false);
+  assert.equal((await admin('GET', '/me', null, other)).status, 401, 'other devices are logged out');
+  await createFirstOwner(); // a restart must not bring the old password back
+  assert.equal((await logIn('admin', 'test-password')).status, 401);
+  assert.equal((await logIn('admin', 'my-own-password')).status, 200);
+});
+
+test('an owner manages the team, and staff cannot', async () => {
+  const person = { name: 'Ravi', phone: '9000000001', email: '', username: '', role: 'staff', active: true, password: 'ravi-start' };
+  const ravi = (await admin('POST', '/users', person)).body;
+  assert.ok(!('password_hash' in ravi));
+  assert.match((await admin('POST', '/users', { ...person, name: 'Copy' })).body.error, /mobile number/);
+  assert.equal((await admin('POST', '/users', { ...person, phone: '' })).status, 400);
+  assert.equal((await admin('POST', '/users', { ...person, phone: '9000000002', role: 'boss' })).status, 400);
+
+  let staff = (await logIn('9000000001', 'ravi-start')).cookie;
+  assert.equal((await admin('GET', '/galleries', null, staff)).status, 200);
+  for (const [method, url, body] of [['GET', '/users'], ['POST', '/users', person], ['PATCH', `/users/${ravi.id}`, { role: 'owner' }], ['PUT', '/settings', { studio_name: 'x', upi_id: 'thief@bank' }]]) {
+    assert.equal((await admin(method, url, body, staff)).status, 403, `${method} ${url}`);
+  }
+  assert.equal((await admin('PATCH', '/me', { role: 'owner', active: true }, staff)).body.role, 'staff');
+
+  await admin('PATCH', `/users/${ravi.id}`, { password: 'ravi-second' });
+  assert.equal((await admin('GET', '/me', null, staff)).status, 401, 'a new password logs the person out');
+  staff = (await logIn('9000000001', 'ravi-second')).cookie;
+  await admin('PATCH', `/users/${ravi.id}`, { active: false });
+  assert.equal((await admin('GET', '/me', null, staff)).status, 401, 'a login that is turned off stops working');
+  assert.equal((await logIn('9000000001', 'ravi-second')).status, 403);
+
+  const me = (await admin('GET', '/me')).body;
+  assert.equal((await admin('PATCH', `/users/${me.id}`, { active: false })).status, 400, 'an owner cannot lock themselves out');
+  assert.equal((await admin('DELETE', `/users/${me.id}`)).status, 400);
+  assert.equal((await admin('DELETE', `/users/${ravi.id}`)).status, 200);
+  assert.equal((await admin('GET', '/users')).body.length, 1);
 });
 
 test('enquiries are checked, saved and updated', async () => {

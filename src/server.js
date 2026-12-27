@@ -1,6 +1,7 @@
 import { app } from './app.js';
 import { config } from './config.js';
 import { initDatabase } from './db.js';
+import { createFirstOwner } from './lib/users.js';
 import { restoreDemoPhotos, seedIfEmpty } from './seed.js';
 
 const HELP = {
@@ -13,6 +14,7 @@ const HELP = {
 // No top-level await here: some hosts load this file with require(), which does not allow it.
 async function start() {
   await initDatabase();
+  await createFirstOwner();
   await seedIfEmpty();
   app.listen(config.port, (err) => {
     if (err) throw err;

@@ -31,6 +31,15 @@ async function createDatabaseIfMissing() {
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, expires_at TIMESTAMPTZ NOT NULL);
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name TEXT NOT NULL,
+  username TEXT UNIQUE, email TEXT UNIQUE, phone TEXT UNIQUE,
+  password_hash TEXT NOT NULL, temporary_password BOOLEAN NOT NULL DEFAULT TRUE,
+  role TEXT NOT NULL DEFAULT 'staff' CHECK (role IN ('owner', 'staff')), active BOOLEAN NOT NULL DEFAULT TRUE,
+  last_login_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT users_can_log_in CHECK (num_nonnulls(username, email, phone) > 0)
+);
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
 
 CREATE TABLE IF NOT EXISTS ads (
   id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
@@ -78,6 +87,7 @@ CREATE INDEX IF NOT EXISTS gallery_photos_gallery ON gallery_photos(gallery_id);
 -- policies closes that door; this server owns the tables, so it is not affected.
 ALTER TABLE settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE packages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE shoots ENABLE ROW LEVEL SECURITY;
