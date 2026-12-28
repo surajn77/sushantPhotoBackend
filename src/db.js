@@ -82,6 +82,9 @@ CREATE TABLE IF NOT EXISTS gallery_photos (
   file TEXT NOT NULL, original_name TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS gallery_photos_gallery ON gallery_photos(gallery_id);
+-- Colour edits: the settings, and the name of the edited files. See lib/edits.js.
+ALTER TABLE shoot_photos ADD COLUMN IF NOT EXISTS edit JSONB, ADD COLUMN IF NOT EXISTS edited TEXT;
+ALTER TABLE gallery_photos ADD COLUMN IF NOT EXISTS edit JSONB, ADD COLUMN IF NOT EXISTS edited TEXT;
 
 -- Supabase publishes the public schema through its own API. Row level security with no
 -- policies closes that door; this server owns the tables, so it is not affected.

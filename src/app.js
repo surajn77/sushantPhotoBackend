@@ -3,6 +3,9 @@ import path from 'node:path';
 import express from 'express';
 import multer from 'multer';
 import { config, dirs } from './config.js';
+import { one } from './db.js';
+import { ensureEdit } from './lib/edits.js';
+import { notFound } from './lib/errors.js';
 import { publicRoutes } from './routes/public.js';
 import { galleryRoutes } from './routes/gallery.js';
 import { adminRoutes } from './routes/admin.js';
@@ -25,6 +28,12 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '100kb' }));
 
 app.use('/media', express.static(dirs.public, { maxAge: '30d', immutable: true }));
+app.get('/media/:file', async (req, res) => { // an edited photo whose file is not on this server yet
+  const photo = await one('SELECT * FROM shoot_photos WHERE edited = $1', [req.params.file]);
+  if (!photo) throw notFound('Photo');
+  await ensureEdit('shoots', photo);
+  res.sendFile(photo.edited, { root: dirs.public });
+});
 app.use('/api/admin', adminRoutes);
 app.use('/api/gallery', galleryRoutes);
 app.use('/api', publicRoutes);

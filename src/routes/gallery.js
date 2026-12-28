@@ -7,6 +7,7 @@ import QRCode from 'qrcode';
 import { dirs } from '../config.js';
 import { getSettings, many, one, pool } from '../db.js';
 import { HttpError, notFound } from '../lib/errors.js';
+import { ensureEdit, shownFile } from '../lib/edits.js';
 import { proofFor } from '../lib/images.js';
 
 /** Private client links: anyone with the token can view; only unlocked galleries can download. */
@@ -22,6 +23,8 @@ async function findPhoto(gallery, id) {
   if (!p) throw notFound('Photo');
   return p;
 }
+/** Edited photos are always JPG, whatever the upload was. */
+const downloadName = (p) => (p.edited ? `${path.parse(p.original_name).name}.jpg` : p.original_name);
 function mustBeUnlocked(gallery) {
   if (!gallery.download_enabled) throw new HttpError(403, 'Download opens once the studio confirms your payment.');
 }
@@ -60,16 +63,18 @@ galleryRoutes.post('/:token/payment', refLimit, async (req, res) => {
 galleryRoutes.get('/:token/photos/:id', async (req, res) => {
   const g = await find(req.params.token);
   const p = await findPhoto(g, req.params.id);
+  await ensureEdit('galleries', p);
   res.set('Cache-Control', 'private, no-cache');
-  if (g.download_enabled) res.sendFile(`${p.file}.jpg`, { root: dirs.clean, cacheControl: false });
-  else res.sendFile(await proofFor(p.file, g.client_name), { root: dirs.proof, cacheControl: false });
+  if (g.download_enabled) res.sendFile(`${shownFile(p)}.jpg`, { root: dirs.clean, cacheControl: false });
+  else res.sendFile(await proofFor(shownFile(p), g.client_name), { root: dirs.proof, cacheControl: false });
 });
 
 galleryRoutes.get('/:token/photos/:id/download', async (req, res) => {
   const g = await find(req.params.token);
   mustBeUnlocked(g);
   const p = await findPhoto(g, req.params.id);
-  res.download(p.file, p.original_name, { root: dirs.originals });
+  await ensureEdit('galleries', p);
+  res.download(shownFile(p), downloadName(p), { root: dirs.originals });
 });
 
 galleryRoutes.get('/:token/download', async (req, res, next) => {
@@ -77,7 +82,8 @@ galleryRoutes.get('/:token/download', async (req, res, next) => {
   mustBeUnlocked(g);
   const photos = await many('SELECT * FROM gallery_photos WHERE gallery_id = $1 ORDER BY id', [g.id]);
   if (!photos.length) throw notFound('Photo');
-  if (photos.some((p) => !fs.existsSync(path.join(dirs.originals, p.file)))) {
+  for (const p of photos) await ensureEdit('galleries', p);
+  if (photos.some((p) => !fs.existsSync(path.join(dirs.originals, shownFile(p))))) {
     throw new HttpError(404, 'Some photos are missing on the server. Please tell the studio.');
   }
   res.attachment(`${g.title.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'photos'}.zip`);
@@ -85,6 +91,6 @@ galleryRoutes.get('/:token/download', async (req, res, next) => {
   zip.on('error', next);
   res.on('close', () => zip.abort());
   zip.pipe(res);
-  photos.forEach((p, i) => zip.file(path.join(dirs.originals, p.file), { name: `${String(i + 1).padStart(3, '0')}-${p.original_name}` }));
+  photos.forEach((p, i) => zip.file(path.join(dirs.originals, shownFile(p)), { name: `${String(i + 1).padStart(3, '0')}-${downloadName(p)}` }));
   zip.finalize();
 });

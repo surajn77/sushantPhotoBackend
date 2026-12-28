@@ -4,6 +4,8 @@ import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { getSettings, many, one, pool, saveSettings } from '../db.js';
 import { login, logout, requireAdmin, requireOwner } from '../lib/auth.js';
+import { cleanEdit, ensureEdit, matchBrightness, previewPath, renderEdit, shownFile } from '../lib/edits.js';
+import { isNeutral } from '../lib/grade.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { upload, savePublicPhoto, saveClientPhoto, removePublicPhoto, removeClientPhoto, removeTmp } from '../lib/images.js';
 import { loginRoutes } from './logins.js';
@@ -78,7 +80,10 @@ async function withPhotos(table, r) {
   const p = PHOTO_TABLES[table];
   if (!p) return r;
   const photos = await many(`SELECT * FROM ${p.table} WHERE ${p.key} = $1 ORDER BY id`, [r.id]);
-  return { ...r, photos: photos.map((x) => ({ id: x.id, url: table === 'shoots' ? `/media/${x.file}` : `/api/gallery/${r.token}/photos/${x.id}` })) };
+  return { ...r, photos: photos.map((x) => ({
+    id: x.id, edit: x.edit, clean: `/api/admin/${table}/${r.id}/photos/${x.id}/clean`, version: x.edited || 'original',
+    url: table === 'shoots' ? `/media/${shownFile(x)}` : `/api/gallery/${r.token}/photos/${x.id}${x.edited ? `?v=${x.edited}` : ''}`,
+  })) };
 }
 
 for (const [table, fields] of Object.entries(TABLES)) {
@@ -107,14 +112,49 @@ for (const [table, fields] of Object.entries(TABLES)) {
   adminRoutes.delete(`/${table}/:id`, async (req, res) => {
     const { id } = await row(table, req.params.id);
     const p = PHOTO_TABLES[table];
-    const files = p ? await many(`SELECT file FROM ${p.table} WHERE ${p.key} = $1`, [id]) : [];
+    const files = p ? await many(`SELECT file, edited FROM ${p.table} WHERE ${p.key} = $1`, [id]) : [];
     await pool.query(`DELETE FROM ${table} WHERE id = $1`, [id]);
-    await Promise.all(files.map((f) => p.remove(f.file)));
+    await Promise.all(files.flatMap((f) => [f.file, f.edited]).filter(Boolean).map((f) => p.remove(f)));
     res.json({ ok: true });
   });
 }
 
 for (const [table, p] of Object.entries(PHOTO_TABLES)) {
+  const findPhoto = async (galleryId, id) => {
+    const photo = await one(`SELECT * FROM ${p.table} WHERE id = $1 AND ${p.key} = $2`, [id, galleryId]);
+    if (!photo) throw notFound('Photo');
+    return photo;
+  };
+  /** For the colour tab: never watermarked. With ?original the photo as it was uploaded. */
+  adminRoutes.get(`/${table}/:id/photos/:photoId/clean`, async (req, res) => {
+    const photo = await findPhoto(req.params.id, req.params.photoId);
+    if (!('original' in req.query)) await ensureEdit(table, photo);
+    res.vary('Origin').set('Cache-Control', 'private, no-cache');
+    const file = previewPath(table, 'original' in req.query ? photo.file : shownFile(photo));
+    res.sendFile(path.basename(file), { root: path.dirname(file), cacheControl: false });
+  });
+  /** Saves one photo's colours. All settings at 0 removes the edit. The uploaded photo is never changed. */
+  adminRoutes.put(`/${table}/:id/photos/:photoId/edit`, async (req, res) => {
+    const photo = await findPhoto(req.params.id, req.params.photoId);
+    let edit = cleanEdit(req.body?.edit);
+    if (req.body?.match_to && String(req.body.match_to) !== String(photo.id)) {
+      const reference = await findPhoto(req.params.id, req.body.match_to);
+      edit = { ...edit, match: await matchBrightness(table, reference.file, photo.file, edit.match) };
+    }
+    if (isNeutral(edit)) edit = null;
+    const edited = edit && `${crypto.randomUUID()}.jpg`;
+    try {
+      if (edit) await renderEdit(table, { ...photo, edit }, edited);
+      const { rowCount } = await pool.query(`UPDATE ${p.table} SET edit = $1, edited = $2 WHERE id = $3 AND edited IS NOT DISTINCT FROM $4`, [edit, edited, photo.id, photo.edited]);
+      if (!rowCount) throw new HttpError(409, 'Someone else changed this photo at the same time. Try again.');
+    } catch (err) {
+      if (edited) await p.remove(edited);
+      throw err;
+    }
+    if (photo.edited) await p.remove(photo.edited);
+    const saved = await withPhotos(table, await row(table, req.params.id));
+    res.json(saved.photos.find((x) => x.id === photo.id));
+  });
   adminRoutes.post(`/${table}/:id/photos`, upload.single('photo'), async (req, res) => {
     if (!req.file) throw new HttpError(400, 'Choose a photo to upload.');
     try {
@@ -138,6 +178,7 @@ for (const [table, p] of Object.entries(PHOTO_TABLES)) {
     if (!photo) throw notFound('Photo');
     await pool.query(`DELETE FROM ${p.table} WHERE id = $1`, [photo.id]);
     await p.remove(photo.file);
+    if (photo.edited) await p.remove(photo.edited);
     res.json(await withPhotos(table, await row(table, req.params.id)));
   });
 }

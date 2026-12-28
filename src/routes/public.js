@@ -6,7 +6,7 @@ import { HttpError, notFound } from '../lib/errors.js';
 export const publicRoutes = Router();
 
 const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-const toPhoto = (p) => ({ id: p.id, url: `/media/${p.file}`, width: p.width, height: p.height });
+const toPhoto = (p) => ({ id: p.id, url: `/media/${p.edited || p.file}`, width: p.width, height: p.height });
 
 /** Everything the home page needs. */
 publicRoutes.get('/site', async (_req, res) => {

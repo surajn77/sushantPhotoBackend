@@ -192,6 +192,76 @@ test('a gallery stays locked until the studio opens it', async () => {
   assert.equal((await call('GET', url)).status, 404);
 });
 
+test('a colour edit reaches the client, and removing it brings the upload back', async () => {
+  const sharp = (await import('sharp')).default;
+  const g = (await admin('POST', '/galleries', { title: 'Colour', client_name: 'Asha' })).body;
+  const taken = { IFD2: { DateTimeOriginal: '2026:02:14 18:30:00' } };
+  const shot = (grey) => sharp({ create: { width: 300, height: 200, channels: 3, background: { r: grey, g: grey, b: grey } } });
+  const uploads = [await shot(120).jpeg().withExif(taken).withMetadata({ orientation: 6 }).toBuffer(), await shot(100).png().toBuffer(), await shot(140).greyscale().toColourspace('b-w').png().toBuffer()];
+  let photos;
+  for (const [i, u] of uploads.entries()) {
+    const form = new FormData();
+    form.append('photo', new Blob([u]), i ? `${i}.png` : 'a.jpg');
+    photos = (await admin('POST', `/galleries/${g.id}/photos`, form)).body.photos;
+  }
+  const url = `/api/gallery/${g.token}/photos`;
+  const save = (p, body) => admin('PUT', `/galleries/${g.id}/photos/${p.id}/edit`, body);
+  const mean = async (file) => (await sharp(file).stats()).channels.map((c) => Math.round(c.mean));
+  const proof = await call('GET', `${url}/${photos[0].id}`);
+
+  const edit = { temperature: 60, exposure: 20, sharpen: 30 };
+  for (const p of photos) assert.equal((await save(p, { edit, match_to: photos[0].id })).status, 200);
+  assert.ok(!(await call('GET', `${url}/${photos[0].id}`)).body.equals(proof.body), 'the watermarked preview is redrawn');
+  assert.equal((await call('GET', `${url}/${photos[0].id}/download`)).status, 403, 'an edit does not unlock');
+  await admin('PATCH', `/galleries/${g.id}`, { download_enabled: true });
+  const files = [];
+  for (const p of photos) files.push(await call('GET', `${url}/${p.id}/download`));
+  assert.match(files[1].headers.get('content-disposition'), /1\.jpg/);
+  const [first, second, third] = await Promise.all(files.map((f) => mean(f.body)));
+  assert.ok(first[0] > first[2] + 10, 'warmer');
+  for (const other of [second, third]) other.forEach((v, i) => assert.ok(Math.abs(v - first[i]) < 12, `brightness matches: ${other} and ${first}`));
+  const meta = await sharp(files[0].body).metadata();
+  assert.deepEqual([meta.width, meta.height], [200, 300], 'turned upright once');
+  assert.ok(meta.exif.includes('2026:02:14 18:30:00'), 'keeps the date taken');
+
+  // The preview in the browser uses the same calculation.
+  const { grader } = await import('../src/lib/grade.js');
+  const pixel = new Uint8ClampedArray([120, 120, 120]);
+  grader(edit)(pixel, 3);
+  first.forEach((v, i) => assert.ok(Math.abs(v - pixel[i]) <= 2, `${first} and ${pixel}`));
+
+  // Another computer shares the database but not the files.
+  for (const d of ['originals', 'clean']) {
+    const kept = (await pool.query('SELECT edited FROM gallery_photos WHERE id = $1', [photos[0].id])).rows[0].edited;
+    fs.rmSync(path.join(dataDir, d, d === 'clean' ? `${kept}.jpg` : kept));
+  }
+  assert.equal((await call('GET', `${url}/${photos[0].id}/download`)).status, 200, 'drawn again when missing');
+
+  assert.equal((await save(photos[0], { edit: { exposure: 900 } })).status, 400);
+  assert.equal((await call('GET', `/api/admin/galleries/${g.id}/photos/${photos[0].id}/clean?original`)).status, 401);
+  assert.equal((await save(photos[0], { edit: {} })).body.edit, null);
+  assert.ok((await call('GET', `${url}/${photos[0].id}/download`)).body.equals(uploads[0]), 'the upload was never changed');
+  await admin('DELETE', `/galleries/${g.id}`);
+  const left = (d) => fs.readdirSync(path.join(dataDir, d)).length;
+  assert.deepEqual([left('originals'), left('clean'), left('tmp')], [12, 12, 0], 'only the demo files remain');
+
+  const shoot = (await admin('GET', '/shoots')).body[0];
+  const before = shoot.photos[0].url;
+  const look = (e) => admin('PUT', `/shoots/${shoot.id}/photos/${shoot.photos[0].id}/edit`, { edit: e });
+  const after = (await look({ saturation: -100 })).body.url;
+  assert.notEqual(after, before, 'a new address, because browsers keep website photos for 30 days');
+  assert.equal((await call('GET', '/api/site')).body.shoots[0].cover.url, after);
+  fs.rmSync(path.join(dataDir, 'public', path.basename(after)));
+  assert.equal((await call('GET', after)).status, 200);
+  assert.equal((await call('GET', '/media/nothing.jpg')).status, 404);
+  assert.equal((await look({})).body.url, before);
+});
+
+test('the browser and the server grade with the same code', { skip: !fs.existsSync(new URL('../../PHFrontend/src/lib/grade.js', import.meta.url)) }, () => {
+  const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  assert.equal(read('../../PHFrontend/src/lib/grade.js'), read('../src/lib/grade.js'));
+});
+
 test('files that are not photos are refused', async () => {
   const form = new FormData();
   form.append('photo', new Blob(['<svg onload="alert(1)"/>']), 'x.jpg');
