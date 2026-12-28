@@ -259,7 +259,43 @@ test('a colour edit reaches the client, and removing it brings the upload back',
 
 test('the browser and the server grade with the same code', { skip: !fs.existsSync(new URL('../../PHFrontend/src/lib/grade.js', import.meta.url)) }, () => {
   const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
-  assert.equal(read('../../PHFrontend/src/lib/grade.js'), read('../src/lib/grade.js'));
+  for (const f of ['grade', 'retouch']) assert.equal(read(`../../PHFrontend/src/lib/${f}.js`), read(`../src/lib/${f}.js`));
+});
+
+test('retouching follows the mask, erases spots and leaves the rest alone', async () => {
+  const sharp = (await import('sharp')).default;
+  const { findSource } = await import('../src/lib/retouch.js');
+  // Stripes everywhere, a calm grey "person" in the middle, and one dark spot on it.
+  const svg = `<svg width="600" height="400"><defs><pattern id="s" width="8" height="8" patternUnits="userSpaceOnUse"><rect width="4" height="8" fill="#fff"/><rect x="4" width="4" height="8" fill="#000"/></pattern></defs>
+    <rect width="600" height="400" fill="url(#s)"/><rect x="200" width="200" height="400" fill="#969696"/><circle cx="300" cy="200" r="6" fill="#200"/></svg>`;
+  const upload = await sharp(Buffer.from(svg)).png().toBuffer();
+  const g = (await admin('POST', '/galleries', { title: 'Retouch', client_name: 'Asha', download_enabled: true })).body;
+  const form = new FormData();
+  form.append('photo', new Blob([upload]), 'a.png');
+  const photo = (await admin('POST', `/galleries/${g.id}/photos`, form)).body.photos[0];
+  const save = (body) => admin('PUT', `/galleries/${g.id}/photos/${photo.id}/edit`, body);
+  const spread = async (left, top, size) => {
+    const file = (await call('GET', `/api/gallery/${g.token}/photos/${photo.id}/download`)).body;
+    const cut = await sharp(await sharp(file).extract({ left, top, width: size, height: size }).png().toBuffer()).stats();
+    return cut.channels[0].stdev;
+  };
+  assert.equal((await save({ edit: { blur: 80 } })).status, 400, 'needs a mask');
+  assert.equal((await save({ edit: { blur: 80 }, mask: 'bm90IGEgcGljdHVyZQ==' })).status, 400);
+  assert.equal((await save({ edit: { spots: [{ x: 5, y: 0, r: 0.01, dx: 0, dy: 0 }] } })).status, 400);
+  const plane = '<rect x="100" width="100" height="200" y="Y" fill="#fff"/>';
+  const mask = (await sharp(Buffer.from(`<svg width="300" height="600"><rect width="300" height="600"/>${plane.replace('Y', 0)}</svg>`)).greyscale().jpeg().toBuffer()).toString('base64');
+  const { data, info } = await sharp(upload).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const spot = findSource(data, info.channels, 600, 400, { x: 0.5, y: 0.5, r: 12 / 600 });
+  assert.ok(await spread(290, 190, 20) > 30);
+  assert.equal((await save({ edit: { blur: 80, spots: [spot] }, mask })).status, 200);
+  assert.ok(await spread(20, 100, 60) < 20, 'the background is soft');
+  assert.ok(await spread(290, 190, 20) < 4, 'the spot is gone');
+  assert.equal((await save({ edit: { exposure: 10, spots: [spot] } })).status, 200);
+  assert.ok(await spread(20, 100, 60) > 90, 'without blur the background is sharp again');
+  await save({ edit: {} });
+  assert.equal((await pool.query('SELECT 1 FROM photo_masks')).rowCount, 0);
+  assert.ok((await call('GET', `/api/gallery/${g.token}/photos/${photo.id}/download`)).body.equals(upload));
+  await admin('DELETE', `/galleries/${g.id}`);
 });
 
 test('an owner can add, replace and remove the logo', async () => {

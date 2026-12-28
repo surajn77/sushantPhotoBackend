@@ -4,7 +4,7 @@ import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { getSettings, many, one, pool, saveSettings } from '../db.js';
 import { login, logout, requireAdmin, requireOwner } from '../lib/auth.js';
-import { cleanEdit, ensureEdit, matchBrightness, previewPath, renderEdit, shownFile } from '../lib/edits.js';
+import { cleanEdit, ensureEdit, matchBrightness, previewPath, removeMasks, renderEdit, saveMask, shownFile } from '../lib/edits.js';
 import { isNeutral } from '../lib/grade.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { upload, savePublicPhoto, saveClientPhoto, removePublicPhoto, removeClientPhoto, removeTmp } from '../lib/images.js';
@@ -113,8 +113,9 @@ for (const [table, fields] of Object.entries(TABLES)) {
   adminRoutes.delete(`/${table}/:id`, async (req, res) => {
     const { id } = await row(table, req.params.id);
     const p = PHOTO_TABLES[table];
-    const files = p ? await many(`SELECT file, edited FROM ${p.table} WHERE ${p.key} = $1`, [id]) : [];
+    const files = p ? await many(`SELECT id, file, edited FROM ${p.table} WHERE ${p.key} = $1`, [id]) : [];
     await pool.query(`DELETE FROM ${table} WHERE id = $1`, [id]);
+    if (files.length) await removeMasks(table, files.map((f) => f.id));
     await Promise.all(files.flatMap((f) => [f.file, f.edited]).filter(Boolean).map((f) => p.remove(f)));
     res.json({ ok: true });
   });
@@ -143,6 +144,7 @@ for (const [table, p] of Object.entries(PHOTO_TABLES)) {
       edit = { ...edit, match: await matchBrightness(table, reference.file, photo.file, edit.match) };
     }
     if (isNeutral(edit)) edit = null;
+    if (edit && req.body.mask) await saveMask(table, photo.id, req.body.mask);
     const edited = edit && `${crypto.randomUUID()}.jpg`;
     try {
       if (edit) await renderEdit(table, { ...photo, edit }, edited);
@@ -153,6 +155,7 @@ for (const [table, p] of Object.entries(PHOTO_TABLES)) {
       throw err;
     }
     if (photo.edited) await p.remove(photo.edited);
+    if (!edit) await removeMasks(table, [photo.id]);
     const saved = await withPhotos(table, await row(table, req.params.id));
     res.json(saved.photos.find((x) => x.id === photo.id));
   });
@@ -178,6 +181,7 @@ for (const [table, p] of Object.entries(PHOTO_TABLES)) {
     const photo = await one(`SELECT * FROM ${p.table} WHERE id = $1 AND ${p.key} = $2`, [req.params.photoId, req.params.id]);
     if (!photo) throw notFound('Photo');
     await pool.query(`DELETE FROM ${p.table} WHERE id = $1`, [photo.id]);
+    await removeMasks(table, [photo.id]);
     await p.remove(photo.file);
     if (photo.edited) await p.remove(photo.edited);
     res.json(await withPhotos(table, await row(table, req.params.id)));

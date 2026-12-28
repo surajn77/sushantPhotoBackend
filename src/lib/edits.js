@@ -1,11 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { setImmediate as pause } from 'node:timers/promises';
+import { Worker } from 'node:worker_threads';
 import sharp from 'sharp';
 import { dirs } from '../config.js';
+import { one, pool } from '../db.js';
 import { HttpError } from './errors.js';
-import { LIMITS, grader } from './grade.js';
+import { LIMITS } from './grade.js';
+import { SMALL, needsMask } from './retouch.js';
 
 /*
  * An edited photo is a second set of files, named in the `edited` column. The uploaded photo is never
@@ -29,7 +31,42 @@ export function cleanEdit(body) {
   }
   const match = Number(body?.match ?? 0);
   if (!Number.isFinite(match) || Math.abs(match) > MAX_MATCH) throw new HttpError(400, 'That brightness match is out of range.');
-  return match ? { ...edit, match } : edit;
+  if (match) edit.match = match;
+  const spots = body?.spots ?? [];
+  if (!Array.isArray(spots) || spots.length > 80) throw new HttpError(400, 'Erase at most 80 spots on one photo.');
+  if (spots.length) {
+    edit.spots = spots.map((s) => {
+      const spot = Object.fromEntries(['x', 'y', 'r', 'dx', 'dy'].map((k) => [k, Number(s?.[k])]));
+      if (!Object.values(spot).every((v) => Math.abs(v) <= 1) || spot.x < 0 || spot.y < 0 || !(spot.r > 0 && spot.r <= 0.1)) throw new HttpError(400, 'One of the erased spots is out of range.');
+      return spot;
+    });
+  }
+  // Areas painted with the Keep sharp brush. They are already part of the mask, and kept for the next visit.
+  const keep = body?.keep ?? [];
+  if (!Array.isArray(keep) || keep.length > 300) throw new HttpError(400, 'That is too much painting for one photo.');
+  if (keep.length) {
+    edit.keep = keep.map((k) => ({ x: Number(k?.x), y: Number(k?.y), r: Number(k?.r) }));
+    if (!edit.keep.every((k) => [k.x, k.y, k.r].every((v) => v >= 0 && v <= 1))) throw new HttpError(400, 'The painting is out of range.');
+  }
+  return edit;
+}
+
+/** The mask from the browser: a small grey picture with three planes above each other. See retouch.js. */
+export async function saveMask(table, id, base64) {
+  let mask;
+  try {
+    const { data, info } = await sharp(Buffer.from(String(base64), 'base64'), { limitInputPixels: 640 * 1920 }).greyscale().jpeg({ quality: 82 }).toBuffer({ resolveWithObject: true });
+    if (info.height % 3 === 0) mask = data;
+  } catch { /* reported below */ }
+  if (!mask) throw new HttpError(400, 'The outline of the people could not be read. Try again.');
+  await pool.query('INSERT INTO photo_masks (kind, photo_id, mask) VALUES ($1, $2, $3) ON CONFLICT (kind, photo_id) DO UPDATE SET mask = excluded.mask', [table, id, mask]);
+}
+export const removeMasks = (table, ids) => pool.query('DELETE FROM photo_masks WHERE kind = $1 AND photo_id = ANY($2)', [table, ids]);
+async function readMask(table, id) {
+  const row = await one('SELECT mask FROM photo_masks WHERE kind = $1 AND photo_id = $2', [table, id]);
+  if (!row) throw new HttpError(400, 'Open this photo in the editor and save it again, so the people in it can be found.');
+  const { data, info } = await sharp(row.mask).greyscale().raw().toBuffer({ resolveWithObject: true });
+  return { data, w: info.width, h: info.height / 3 };
 }
 
 async function brightness(table, file) {
@@ -45,17 +82,29 @@ export async function matchBrightness(table, reference, file, already = 0) {
   return Math.round(Math.max(-MAX_MATCH, Math.min(MAX_MATCH, already + stops)) * 100) / 100;
 }
 
+function editPixels(raw, job) {
+  const buffer = new ArrayBuffer(raw.length);
+  new Uint8Array(buffer).set(raw);
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./editWorker.js', import.meta.url), { workerData: { ...job, buffer }, transferList: [buffer] });
+    worker.once('message', (done) => resolve(Buffer.from(done)));
+    worker.once('error', reject);
+    worker.once('exit', (code) => reject(new Error(`The photo editor stopped with code ${code}.`))); // no effect after a result
+  });
+}
+
 async function draw(table, photo, name) {
   const source = await open(FILES[table].source(photo.file));
   const { exif } = await source.metadata();
-  const { data, info } = await source.rotate().flatten({ background: '#fff' }).toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
-  const pixels = new Uint8ClampedArray(data.buffer, data.byteOffset, data.length);
-  const grade = grader(photo.edit);
-  const total = info.width * info.height;
-  for (let at = 0; at < total; at += 500_000) {
-    grade(pixels, info.channels, at, Math.min(total, at + 500_000));
-    await pause(); // let the server answer other visitors in between
+  const { data: raw, info } = await source.rotate().flatten({ background: '#fff' }).toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
+  const { width, height, channels } = info;
+  const job = { width, height, channels, edit: photo.edit };
+  if (needsMask(photo.edit)) {
+    job.mask = await readMask(table, photo.id);
+    const small = await sharp(raw, { raw: { width, height, channels } }).resize(SMALL, SMALL, { fit: 'inside', withoutEnlargement: true }).raw().toBuffer({ resolveWithObject: true });
+    job.small = { data: small.data, ch: small.info.channels, w: small.info.width, h: small.info.height };
   }
+  const data = await editPixels(raw, job);
   const image = () => {
     const s = sharp(data, { raw: { width: info.width, height: info.height, channels: info.channels } });
     const amount = photo.edit.sharpen / 100;

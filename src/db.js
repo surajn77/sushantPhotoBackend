@@ -81,6 +81,8 @@ CREATE TABLE IF NOT EXISTS gallery_photos (
   gallery_id INTEGER NOT NULL REFERENCES galleries(id) ON DELETE CASCADE,
   file TEXT NOT NULL, original_name TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL
 );
+-- Where the people are in a photo, for retouching. Kept apart because photo lists do not need it.
+CREATE TABLE IF NOT EXISTS photo_masks (kind TEXT NOT NULL, photo_id INTEGER NOT NULL, mask BYTEA NOT NULL, PRIMARY KEY (kind, photo_id));
 CREATE INDEX IF NOT EXISTS gallery_photos_gallery ON gallery_photos(gallery_id);
 -- Colour edits: the settings, and the name of the edited files. See lib/edits.js.
 ALTER TABLE shoot_photos ADD COLUMN IF NOT EXISTS edit JSONB, ADD COLUMN IF NOT EXISTS edited TEXT;
@@ -98,6 +100,7 @@ ALTER TABLE shoot_photos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE enquiries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE galleries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE gallery_photos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE photo_masks ENABLE ROW LEVEL SECURITY;
 `;
 
 export async function initDatabase() {

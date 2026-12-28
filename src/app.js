@@ -25,7 +25,7 @@ app.use((req, res, next) => {
   }
   next();
 });
-app.use(express.json({ limit: '100kb' }));
+app.use(express.json({ limit: '300kb' }));
 
 app.use('/media', express.static(dirs.public, { maxAge: '30d', immutable: true }));
 app.get('/media/:file', async (req, res) => { // an edited photo whose file is not on this server yet
