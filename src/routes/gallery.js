@@ -13,6 +13,9 @@ import { proofFor } from '../lib/images.js';
 /** Private client links: anyone with the token can view; only unlocked galleries can download. */
 export const galleryRoutes = Router();
 
+/** Before payment only the first photos are clear (with a watermark). The rest are sent blurred. */
+const CLEAR_PHOTOS = 3;
+
 async function find(token) {
   const g = await one('SELECT * FROM galleries WHERE token = $1', [token]);
   if (!g) throw notFound('Gallery');
@@ -43,7 +46,8 @@ galleryRoutes.get('/:token', async (req, res) => {
   res.set('Cache-Control', 'no-store').json({
     title: g.title, client_name: g.client_name, amount_due: g.amount_due, paid: !!g.paid,
     download_enabled: !!g.download_enabled, payment_sent: !!g.payment_ref, is_demo: !!g.is_demo,
-    studio: { name: s.studio_name, logo: s.logo, logo_plate: s.logo_plate, whatsapp: s.whatsapp, phone: s.phone }, payment, photos,
+    studio: { name: s.studio_name, logo: s.logo, logo_plate: s.logo_plate, whatsapp: s.whatsapp, phone: s.phone }, payment,
+    photos: photos.map((p, i) => ({ ...p, blurred: !g.download_enabled && i >= CLEAR_PHOTOS })),
   });
 });
 
@@ -65,8 +69,9 @@ galleryRoutes.get('/:token/photos/:id', async (req, res) => {
   const p = await findPhoto(g, req.params.id);
   await ensureEdit('galleries', p);
   res.set('Cache-Control', 'private, no-cache');
-  if (g.download_enabled) res.sendFile(`${shownFile(p)}.jpg`, { root: dirs.clean, cacheControl: false });
-  else res.sendFile(await proofFor(shownFile(p), g.client_name), { root: dirs.proof, cacheControl: false });
+  if (g.download_enabled) return res.sendFile(`${shownFile(p)}.jpg`, { root: dirs.clean, cacheControl: false });
+  const { before } = await one('SELECT count(*)::int AS before FROM gallery_photos WHERE gallery_id = $1 AND id < $2', [g.id, p.id]);
+  res.sendFile(await proofFor(shownFile(p), g.client_name, before >= CLEAR_PHOTOS), { root: dirs.proof, cacheControl: false });
 });
 
 galleryRoutes.get('/:token/photos/:id/download', async (req, res) => {

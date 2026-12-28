@@ -24,6 +24,7 @@ export async function inspect(file) {
 
 const PROOF_VERSION = 5; // raise this to redraw every watermark
 const PROOF_SIZE = 800;
+const BLUR_SIZE = 20; // a blurred copy keeps only this many pixels on the long side, so nothing can be sharpened back
 
 // The font comes with the app, because a server may have no fonts at all and would draw empty boxes.
 const FONT = path.join(ROOT, 'fonts', 'NotoSansDevanagari-Bold.ttf');
@@ -53,18 +54,22 @@ async function watermark(width, height, studio, client) {
 const drawing = new Map();
 /**
  * File name of the watermarked preview. The name depends on the studio, the client and the design,
- * so a missing or outdated watermark is drawn again when it is needed.
+ * so a missing or outdated watermark is drawn again when it is needed. With `blurred` the photo cannot be recognised.
  */
-export async function proofFor(file, client) {
+export async function proofFor(file, client, blurred = false) {
   const { studio_name } = await getSettings();
-  const key = crypto.createHash('sha256').update(JSON.stringify([PROOF_VERSION, studio_name, client])).digest('hex').slice(0, 12);
+  const key = crypto.createHash('sha256').update(JSON.stringify([PROOF_VERSION, studio_name, client, ...(blurred ? ['blur', BLUR_SIZE] : [])])).digest('hex').slice(0, 12);
   const name = `${file}.${key}.jpg`;
   const target = path.join(dirs.proof, name);
   if (await fs.access(target).then(() => true, () => false)) return name;
   if (!drawing.has(name)) {
     drawing.set(name, (async () => {
-      const { data, info } = await sharp(path.join(dirs.clean, `${file}.jpg`))
+      let { data, info } = await sharp(path.join(dirs.clean, `${file}.jpg`))
         .resize(PROOF_SIZE, PROOF_SIZE, { fit: 'inside', withoutEnlargement: true }).toBuffer({ resolveWithObject: true });
+      if (blurred) {
+        const tiny = await sharp(data).resize(BLUR_SIZE, BLUR_SIZE, { fit: 'inside' }).png().toBuffer();
+        data = await sharp(tiny).resize(info.width, info.height, { fit: 'fill', kernel: 'cubic' }).blur(12).png().toBuffer();
+      }
       const tmp = path.join(dirs.tmp, crypto.randomUUID());
       await sharp(data).composite([{ input: await watermark(info.width, info.height, studio_name, client) }]).jpeg({ quality: 68 }).toFile(tmp);
       await fs.rename(tmp, target);

@@ -192,6 +192,30 @@ test('a gallery stays locked until the studio opens it', async () => {
   assert.equal((await call('GET', url)).status, 404);
 });
 
+test('before payment only the first three photos are clear', async () => {
+  const sharp = (await import('sharp')).default;
+  const g = (await admin('POST', '/galleries', { title: 'Blur', client_name: 'Asha' })).body;
+  const original = fs.readFileSync(new URL('../seed-photos/1523275335684-37898b6baf30.jpg', import.meta.url));
+  for (let i = 0; i < 4; i += 1) {
+    const form = new FormData();
+    form.append('photo', new Blob([original]), `${i}.jpg`);
+    await admin('POST', `/galleries/${g.id}/photos`, form);
+  }
+  const url = `/api/gallery/${g.token}`;
+  const { photos } = (await call('GET', url)).body;
+  assert.deepEqual(photos.map((p) => p.blurred), [false, false, false, true]);
+  const get = async (p) => (await call('GET', `${url}/photos/${p.id}`)).body;
+  const [clear, third, blurred] = [await get(photos[0]), await get(photos[2]), await get(photos[3])];
+  assert.ok(clear.equals(third));
+  assert.ok(!blurred.equals(clear), 'the server itself sends a blurred copy');
+  const size = async (b) => { const m = await sharp(b).metadata(); return [m.width, m.height]; };
+  assert.deepEqual(await size(blurred), await size(clear));
+  await admin('PATCH', `/galleries/${g.id}`, { download_enabled: true });
+  assert.ok((await call('GET', url)).body.photos.every((p) => !p.blurred));
+  assert.ok((await get(photos[3])).equals(await get(photos[0])), 'clear after unlocking');
+  await admin('DELETE', `/galleries/${g.id}`);
+});
+
 test('a colour edit reaches the client, and removing it brings the upload back', async () => {
   const sharp = (await import('sharp')).default;
   const g = (await admin('POST', '/galleries', { title: 'Colour', client_name: 'Asha' })).body;
