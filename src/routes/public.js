@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { getSettings, many, one, pool } from '../db.js';
 import { HttpError, notFound } from '../lib/errors.js';
+import { readLogo } from '../lib/logo.js';
 
 export const publicRoutes = Router();
 
@@ -24,6 +25,12 @@ publicRoutes.get('/site', async (_req, res) => {
   const demos = await many(`SELECT g.token, g.download_enabled, min(p.id) AS photo_id FROM galleries g
     JOIN gallery_photos p ON p.gallery_id = g.id WHERE g.is_demo GROUP BY g.id ORDER BY g.id`);
   res.json({ settings, ads, packages, shoots, demos });
+});
+
+publicRoutes.get('/logo', async (_req, res) => {
+  const logo = await readLogo();
+  if (!logo) throw notFound('Logo');
+  res.set('Cache-Control', 'public, max-age=31536000, immutable').type('png').send(logo); // a new logo gets a new address
 });
 
 publicRoutes.get('/shoots/:slug', async (req, res) => {

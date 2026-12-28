@@ -43,7 +43,7 @@ galleryRoutes.get('/:token', async (req, res) => {
   res.set('Cache-Control', 'no-store').json({
     title: g.title, client_name: g.client_name, amount_due: g.amount_due, paid: !!g.paid,
     download_enabled: !!g.download_enabled, payment_sent: !!g.payment_ref, is_demo: !!g.is_demo,
-    studio: { name: s.studio_name, whatsapp: s.whatsapp, phone: s.phone }, payment, photos,
+    studio: { name: s.studio_name, logo: s.logo, logo_plate: s.logo_plate, whatsapp: s.whatsapp, phone: s.phone }, payment, photos,
   });
 });
 

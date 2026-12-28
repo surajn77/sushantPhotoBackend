@@ -262,6 +262,46 @@ test('the browser and the server grade with the same code', { skip: !fs.existsSy
   assert.equal(read('../../PHFrontend/src/lib/grade.js'), read('../src/lib/grade.js'));
 });
 
+test('an owner can add, replace and remove the logo', async () => {
+  const sharp = (await import('sharp')).default;
+  const send = (file, as) => { const form = new FormData(); form.append('logo', new Blob([file]), 'logo.png'); return admin('POST', '/logo', form, as); };
+  // A wide mark with a lot of empty space around it.
+  const mark = (colour) => sharp({ create: { width: 1200, height: 1200, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+    .composite([{ input: Buffer.from(`<svg width="600" height="200"><circle cx="100" cy="100" r="100" fill="${colour}"/><circle cx="500" cy="100" r="100" fill="${colour}"/></svg>`), left: 300, top: 500 }]).png().toBuffer();
+  assert.equal((await call('GET', '/api/logo')).status, 404);
+  assert.equal((await send(await mark('#111'), 'none')).status, 401);
+  assert.equal((await send(Buffer.from('<svg onload="alert(1)"/>'))).status, 400);
+
+  const dark = (await send(await mark('#111'))).body;
+  assert.equal(dark.logo_plate, 'light');
+  const site = (await call('GET', '/api/site')).body.settings;
+  assert.equal(site.logo, dark.logo);
+  assert.ok(!('logo_data' in site));
+  assert.equal((await call('GET', '/api/gallery/demo-paid')).body.studio.logo, dark.logo);
+  const file = await call('GET', dark.logo);
+  const meta = await sharp(file.body).metadata();
+  assert.deepEqual([file.headers.get('content-type'), meta.width, meta.height], ['image/png', 600, 200], 'empty space is cut off');
+
+  const white = (await send(await mark('#fff'))).body;
+  assert.equal(white.logo_plate, 'dark');
+  assert.notEqual(white.logo, dark.logo, 'browsers fetch the new logo');
+  const solid = await sharp({ create: { width: 400, height: 200, channels: 3, background: '#c2185b' } }).jpeg().toBuffer();
+  assert.equal((await send(solid)).body.logo_plate, '');
+  await admin('PUT', '/settings', { studio_name: 'Test Studio', logo: 'https://evil.test/x.png' });
+  assert.match((await admin('GET', '/settings')).body.logo, /^\/api\/logo\?v=/, 'the details form cannot change it');
+  assert.equal((await admin('DELETE', '/logo')).body.logo, '');
+  assert.equal((await call('GET', '/api/logo')).status, 404);
+  assert.equal(fs.readdirSync(path.join(dataDir, 'tmp')).length, 0);
+});
+
+test('the about text and both Instagram links reach the website', async () => {
+  const details = { studio_name: 'Test Studio', about: 'Line one\nLine two', instagram: 'https://www.instagram.com/a/', instagram_baby: 'https://www.instagram.com/b/' };
+  assert.equal((await admin('PUT', '/settings', { ...details, instagram_baby: 'javascript:alert(1)' })).status, 400);
+  assert.equal((await admin('PUT', '/settings', details)).status, 200);
+  const { settings } = (await call('GET', '/api/site')).body;
+  for (const [k, v] of Object.entries(details)) assert.equal(settings[k], v);
+});
+
 test('files that are not photos are refused', async () => {
   const form = new FormData();
   form.append('photo', new Blob(['<svg onload="alert(1)"/>']), 'x.jpg');

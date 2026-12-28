@@ -117,13 +117,18 @@ export const SETTING_DEFAULTS = {
   whatsapp: '',
   email: '',
   instagram: '',
+  instagram_baby: '',
+  about: '',
   upi_id: '',
   upi_name: '',
 };
 
+const LOGO = { logo: '', logo_plate: '' }; // changed only by lib/logo.js
+
 export async function getSettings() {
-  const rows = await many('SELECT key, value FROM settings WHERE key = ANY($1)', [Object.keys(SETTING_DEFAULTS)]);
-  return { ...SETTING_DEFAULTS, ...Object.fromEntries(rows.map((r) => [r.key, r.value])) };
+  const all = { ...SETTING_DEFAULTS, ...LOGO };
+  const rows = await many('SELECT key, value FROM settings WHERE key = ANY($1)', [Object.keys(all)]);
+  return { ...all, ...Object.fromEntries(rows.map((r) => [r.key, r.value])) };
 }
 export async function saveSettings(values) {
   const keys = Object.keys(SETTING_DEFAULTS).filter((k) => k in values);

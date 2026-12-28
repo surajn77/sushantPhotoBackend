@@ -8,6 +8,7 @@ import { cleanEdit, ensureEdit, matchBrightness, previewPath, renderEdit, shownF
 import { isNeutral } from '../lib/grade.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { upload, savePublicPhoto, saveClientPhoto, removePublicPhoto, removeClientPhoto, removeTmp } from '../lib/images.js';
+import { removeLogo, saveLogo } from '../lib/logo.js';
 import { loginRoutes } from './logins.js';
 
 export const adminRoutes = Router();
@@ -197,11 +198,24 @@ adminRoutes.delete('/enquiries/:id', async (req, res) => {
 });
 
 adminRoutes.get('/settings', async (_req, res) => res.json(await getSettings()));
+adminRoutes.post('/logo', requireOwner, upload.single('logo'), async (req, res) => {
+  if (!req.file) throw new HttpError(400, 'Choose a logo to upload.');
+  try {
+    await saveLogo(req.file.path);
+    res.status(201).json(await getSettings());
+  } finally {
+    await removeTmp(req.file.path);
+  }
+});
+adminRoutes.delete('/logo', requireOwner, async (_req, res) => {
+  await removeLogo();
+  res.json(await getSettings());
+});
 adminRoutes.put('/settings', requireOwner, async (req, res) => { // includes the UPI ID that receives payments
   const b = req.body || {};
   if (!String(b.studio_name ?? '').trim()) throw new HttpError(400, 'Please fill in the studio name.');
   if (b.upi_id && !/^[\w.-]+@[\w.-]+$/.test(String(b.upi_id).trim())) throw new HttpError(400, 'A UPI ID looks like name@bank.');
-  if (b.instagram && !/^https:\/\//.test(String(b.instagram).trim())) throw new HttpError(400, 'Paste the full Instagram link, starting with https://.');
+  if ([b.instagram, b.instagram_baby].some((x) => x && !/^https:\/\//.test(String(x).trim()))) throw new HttpError(400, 'Paste the full Instagram link, starting with https://.');
   await saveSettings(b);
   res.json(await getSettings());
 });

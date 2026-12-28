@@ -12,7 +12,7 @@ export const upload = multer({ dest: dirs.tmp, limits: { fileSize: 60 * 1024 * 1
 const FORMATS = { jpeg: 'jpg', png: 'png', webp: 'webp', tiff: 'tif', heif: 'heic' };
 const escapeXml = (s) => s.replace(/[<>&'"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
-async function inspect(file) {
+export async function inspect(file) {
   try {
     const meta = await sharp(file).metadata();
     if (FORMATS[meta.format]) return FORMATS[meta.format];
