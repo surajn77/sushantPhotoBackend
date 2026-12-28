@@ -22,8 +22,8 @@ export async function inspect(file) {
   throw new HttpError(400, 'That file is not a photo we can read. Use JPG, PNG, WebP or TIFF.');
 }
 
-const PROOF_VERSION = 4; // raise this to redraw every watermark
-const PROOF_SIZE = 1000;
+const PROOF_VERSION = 5; // raise this to redraw every watermark
+const PROOF_SIZE = 800;
 
 // The font comes with the app, because a server may have no fonts at all and would draw empty boxes.
 const FONT = path.join(ROOT, 'fonts', 'NotoSansDevanagari-Bold.ttf');
@@ -35,18 +35,18 @@ async function drawText(text, size, colour) {
 }
 
 async function watermark(width, height, studio, client) {
-  const size = Math.round(Math.max(width, height) / 30);
+  const size = Math.round(Math.max(width, height) / 27);
   // A dark copy just behind the white one keeps the text readable on light and dark photos.
   const lines = await Promise.all([`${studio} • PROOF`, `For ${client} • Not paid`]
     .map((text) => Promise.all([drawText(text, size, 'black'), drawText(text, size, 'white')])));
-  const stepX = Math.max(...lines.map(([, t]) => t.width)) + size * 2;
-  const stepY = size * 5;
-  const line = (x, y, [dark, light]) => `<image x="${x + 1.5}" y="${y + 1.5}" width="${dark.width}" height="${dark.height}" opacity=".35" href="${dark.href}"/>
-      <image x="${x}" y="${y}" width="${light.width}" height="${light.height}" opacity=".55" href="${light.href}"/>`;
+  const stepX = Math.max(...lines.map(([, t]) => t.width)) + size * 1.5;
+  const stepY = size * 4.4;
+  const line = (x, y, [dark, light]) => `<image x="${x + 1.5}" y="${y + 1.5}" width="${dark.width}" height="${dark.height}" opacity=".4" href="${dark.href}"/>
+      <image x="${x}" y="${y}" width="${light.width}" height="${light.height}" opacity=".6" href="${light.href}"/>`;
   return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
     <defs><pattern id="p" width="${stepX}" height="${stepY}" patternUnits="userSpaceOnUse" patternTransform="rotate(-28)">
-      ${line(0, size * 0.5, lines[0])}
-      ${line(size, size * 3, lines[1])}
+      ${line(0, size * 0.4, lines[0])}
+      ${line(size * 0.5, size * 2.6, lines[1])}
     </pattern></defs><rect width="100%" height="100%" fill="url(#p)"/></svg>`);
 }
 
